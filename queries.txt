@@ -1,0 +1,114 @@
+Here’s a list of **simple to complex** SQL queries for testing your SQL parser:  
+
+### **Basic Queries**  
+1. `SELECT * FROM students;`  
+2. `SELECT name, age FROM students;`  
+3. `SELECT DISTINCT course FROM students;`  
+4. `SELECT * FROM students WHERE age > 18;`  
+
+### **Intermediate Queries**  
+5. `SELECT name FROM students WHERE age BETWEEN 18 AND 25;`  
+6. `SELECT name FROM students WHERE course = 'Math' AND age > 20;`  
+7. `SELECT name, course FROM students ORDER BY name ASC;`  
+8. `SELECT COUNT(*) FROM students;`  
+9. `SELECT course, COUNT(*) FROM students GROUP BY course;`  
+10. `UPDATE students SET age = 21 WHERE name = 'Prathamesh Nagpure';`  
+11. `DELETE FROM students WHERE age < 18;`  
+12. `INSERT INTO students (id, name, age) VALUES (1, 'Prathamesh Nagpure', 20);`  
+
+### **Advanced Queries**  
+13. `SELECT s.name, c.course_name FROM students s JOIN courses c ON s.course_id = c.id;`  
+14. `SELECT name FROM students WHERE course LIKE 'Math%';`  
+15. `SELECT name, AVG(age) FROM students GROUP BY course HAVING AVG(age) > 20;`  
+16. `SELECT * FROM students WHERE name IN ('Alice', 'Bob');`  
+17. `SELECT * FROM students WHERE name NOT IN ('Alice', 'Bob');`  
+18. `SELECT * FROM students WHERE EXISTS (SELECT 1 FROM courses WHERE students.course_id = courses.id);`  
+19. `SELECT * FROM students WHERE age = (SELECT MAX(age) FROM students);`  
+20. `SELECT name FROM students UNION SELECT name FROM teachers;`  
+
+### **Complex Queries**  
+21. `SELECT s.name, c.course_name FROM students s LEFT JOIN courses c ON s.course_id = c.id;`  
+22. `SELECT name FROM students INTERSECT SELECT name FROM teachers;`  
+23. `SELECT name FROM students EXCEPT SELECT name FROM teachers;`  
+24. `SELECT name, (SELECT COUNT(*) FROM courses WHERE students.course_id = courses.id) AS total_courses FROM students;`  
+25. `WITH StudentAges AS (SELECT name, age FROM students WHERE age > 18) SELECT * FROM StudentAges;`  
+
+
+
+
+-- 1️⃣ Advanced Queries (Aggregations, Grouping, and Joins)
+SELECT department, AVG(salary) AS avg_salary FROM employees GROUP BY department HAVING AVG(salary) > 50000;
+
+SELECT e.name, d.department_name, s.salary FROM employees e
+JOIN salaries s ON e.id = s.employee_id
+JOIN departments d ON e.department_id = d.id
+WHERE s.salary > 60000 AND d.location = 'New York';
+
+-- 2️⃣ Subqueries & Nested Queries
+SELECT name, (SELECT COUNT(*) FROM enrollments e WHERE e.student_id = s.id) AS total_courses FROM students s;
+
+SELECT name FROM students s WHERE EXISTS (SELECT 1 FROM enrollments e WHERE s.id = e.student_id);
+
+SELECT name FROM students s WHERE NOT EXISTS (SELECT 1 FROM enrollments e WHERE s.id = e.student_id);
+
+SELECT name FROM students WHERE age > (SELECT AVG(age) FROM students);
+
+-- 3️⃣ Complex Set Operations
+SELECT name FROM students UNION SELECT name FROM teachers;
+
+SELECT name FROM students INTERSECT SELECT name FROM alumni;
+
+SELECT name FROM students EXCEPT SELECT name FROM expelled_students;
+
+-- 4️⃣ Recursive Queries & CTEs
+WITH RECURSIVE EmployeeHierarchy AS (
+    SELECT id, name, manager_id FROM employees WHERE manager_id IS NULL
+    UNION ALL
+    SELECT e.id, e.name, e.manager_id FROM employees e
+    JOIN EmployeeHierarchy eh ON e.manager_id = eh.id
+) SELECT * FROM EmployeeHierarchy;
+
+WITH StudentAges AS (SELECT name, age FROM students WHERE age > 18) SELECT * FROM StudentAges;
+
+-- 5️⃣ Window Functions & Ranking
+SELECT name, score, RANK() OVER (ORDER BY score DESC) AS rank FROM students;
+
+SELECT department, name, salary, SUM(salary) OVER (PARTITION BY department) AS department_total FROM employees;
+
+-- 6️⃣ Transactions, Locking, and ACID Compliance
+START TRANSACTION;
+UPDATE accounts SET balance = balance - 500 WHERE id = 1;
+UPDATE accounts SET balance = balance + 500 WHERE id = 2;
+IF (SELECT balance FROM accounts WHERE id = 1) < 0 THEN ROLLBACK;
+ELSE COMMIT;
+END IF;
+
+START TRANSACTION;
+SELECT balance FROM accounts WHERE id = 1 FOR UPDATE;
+UPDATE accounts SET balance = balance - 500 WHERE id = 1;
+COMMIT;
+
+-- 7️⃣ Stored Procedures & Functions
+CREATE PROCEDURE GetStudentCount(IN course_id INT, OUT student_count INT)
+BEGIN
+    SELECT COUNT(*) INTO student_count FROM enrollments WHERE course_id = course_id;
+END;
+
+CREATE FUNCTION CalculateTax(salary DECIMAL) RETURNS DECIMAL
+BEGIN
+    RETURN salary * 0.1;
+END;
+
+-- 8️⃣ Full Query Performance Testing (Complex Query)
+SELECT e.name, d.department_name, s.salary, 
+       (SELECT AVG(salary) FROM salaries WHERE employee_id = e.id) AS avg_salary
+FROM employees e
+JOIN salaries s ON e.id = s.employee_id
+JOIN departments d ON e.department_id = d.id
+WHERE s.salary > (SELECT AVG(salary) FROM salaries)
+ORDER BY s.salary DESC
+LIMIT 10;
+
+Try running these queries in increasing complexity to test the parser thoroughly.
+
+

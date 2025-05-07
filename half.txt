@@ -1,0 +1,650 @@
+import java.io.*;
+import java.util.*;
+
+// Token class to represent a lexical token
+class Token {
+    private String value;
+    private String type;
+    private int line;
+    private int column;
+    
+    public Token(String value, String type, int line, int column) {
+        this.value = value;
+        this.type = type;
+        this.line = line;
+        this.column = column;
+    }
+    
+    public String getValue() { return value; }
+    public String getType() { return type; }
+    public int getLine() { return line; }
+    public int getColumn() { return column; }
+    
+    @Override
+    public String toString() {
+        return String.format("Token(%s, %s, line %d, col %d)", value, type, line, column);
+    }
+}
+
+// Node class for building parse tree
+class Node {
+    private String type;
+    private String value;
+    private List<Node> children;
+    private int line;
+    private int column;
+    
+    public Node(String type, String value, int line, int column) {
+        this.type = type;
+        this.value = value;
+        this.children = new ArrayList<>();
+        this.line = line;
+        this.column = column;
+    }
+    
+    public void addChild(Node child) {
+        children.add(child);
+    }
+    
+    public String getType() { return type; }
+    public String getValue() { return value; }
+    public List<Node> getChildren() { return children; }
+    public int getLine() { return line; }
+    public int getColumn() { return column; }
+    
+    public void print(int indent) {
+        System.out.println(" ".repeat(indent) + type + (value != null ? ": " + value : "") + 
+                          " (line " + line + ", col " + column + ")");
+        for (Node child : children) {
+            child.print(indent + 2);
+        }
+    }
+}
+
+// Enhanced exception for parsing errors with recovery information
+class ParseException extends Exception {
+    private int line;
+    private int column;
+    private String expected;
+    private String found;
+    private boolean isRecoverable;
+    private String recoveryStrategy;
+    
+    public ParseException(String message, int line, int column, String expected, String found) {
+        super(message);
+        this.line = line;
+        this.column = column;
+        this.expected = expected;
+        this.found = found;
+        this.isRecoverable = false;
+        this.recoveryStrategy = "None - parsing halted";
+    }
+    
+    public ParseException(String message, int line, int column, String expected, String found, 
+                         boolean isRecoverable, String recoveryStrategy) {
+        super(message);
+        this.line = line;
+        this.column = column;
+        this.expected = expected;
+        this.found = found;
+        this.isRecoverable = isRecoverable;
+        this.recoveryStrategy = recoveryStrategy;
+    }
+    
+    public int getLine() { return line; }
+    public int getColumn() { return column; }
+    public String getExpected() { return expected; }
+    public String getFound() { return found; }
+    public boolean isRecoverable() { return isRecoverable; }
+    public String getRecoveryStrategy() { return recoveryStrategy; }
+    
+    @Override
+    public String toString() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Syntax error at line ").append(line).append(", column ").append(column).append(": ")
+          .append(getMessage()).append("\n");
+        sb.append("  Expected: ").append(expected).append("\n");
+        sb.append("  Found: ").append(found).append("\n");
+        if (isRecoverable) {
+            sb.append("  Recovery strategy: ").append(recoveryStrategy);
+        } else {
+            sb.append("  Error is not recoverable. Parsing halted.");
+        }
+        return sb.toString();
+    }
+}
+
+// Semantic error class for handling non-syntax errors
+class SemanticException extends Exception {
+    private int line;
+    private int column;
+    private String errorType;
+    
+    public SemanticException(String message, int line, int column, String errorType) {
+        super(message);
+        this.line = line;
+        this.column = column;
+        this.errorType = errorType;
+    }
+    
+    public int getLine() { return line; }
+    public int getColumn() { return column; }
+    public String getErrorType() { return errorType; }
+    
+    @Override
+    public String toString() {
+        return "Semantic error at line " + line + ", column " + column + 
+               " (" + errorType + "): " + getMessage();
+    }
+}
+
+// Enhanced SQL Parser class
+class SQLParser {
+    private List<Token> tokens;
+    private int position;
+    private Token currentToken;
+    private List<ParseException> errors;
+    private boolean panicMode;
+    private Set<String> validDataTypes;
+    private Set<String> validConstraints;
+    private Set<String> validAggregates;
+    
+    public SQLParser(List<Token> tokens) {
+        this.tokens = tokens;
+        this.position = 0;
+        this.errors = new ArrayList<>();
+        this.panicMode = false;
+        
+        if (!tokens.isEmpty()) {
+            this.currentToken = tokens.get(0);
+        }
+        
+        // Initialize valid data types
+        this.validDataTypes = new HashSet<>(Arrays.asList(
+            "INT", "INTEGER", "SMALLINT", "BIGINT", "TINYINT", 
+            "DECIMAL", "NUMERIC", "FLOAT", "DOUBLE", "REAL", 
+            "CHAR", "VARCHAR", "TEXT", "BLOB", "BOOLEAN", 
+            "DATE", "DATETIME", "TIME", "TIMESTAMP"
+        ));
+        
+        // Initialize valid constraints
+        this.validConstraints = new HashSet<>(Arrays.asList(
+            "PRIMARY", "KEY", "FOREIGN", "REFERENCES",
+            "CONSTRAINT", "DEFAULT", "UNIQUE", "CHECK", "NOT", "NULL"
+        ));
+        
+        // Initialize valid aggregate functions
+        this.validAggregates = new HashSet<>(Arrays.asList(
+            "COUNT", "SUM", "AVG", "MIN", "MAX"
+        ));
+    }
+    
+    public List<ParseException> getErrors() {
+        return errors;
+    }
+    
+    private void advance() {
+        position++;
+        if (position < tokens.size()) {
+            currentToken = tokens.get(position);
+        } else {
+            currentToken = null;
+        }
+    }
+    
+    private boolean match(String type) {
+        return currentToken != null && currentToken.getType().equals(type);
+    }
+    
+    private boolean matchValue(String value) {
+        return currentToken != null && currentToken.getValue().equalsIgnoreCase(value);
+    }
+    
+    private Token consume(String type) throws ParseException {
+        if (match(type)) {
+            Token token = currentToken;
+            advance();
+            return token;
+        }
+        
+        String found = currentToken != null ? currentToken.getType() + " '" + currentToken.getValue() + "'" : "end of input";
+        int line = currentToken != null ? currentToken.getLine() : tokens.get(tokens.size() - 1).getLine();
+        int column = currentToken != null ? currentToken.getColumn() : tokens.get(tokens.size() - 1).getColumn();
+        
+        ParseException error = new ParseException(
+            "Expected " + type + ", found " + found,
+            line, column, type, found, false, 
+            "Skip to next statement or synchronization point"
+        );
+        
+        errors.add(error);
+        
+        if (!panicMode) {
+            throw error;
+        }
+        
+        return null;
+    }
+    
+    private Token consumeValue(String value) throws ParseException {
+        if (matchValue(value)) {
+            Token token = currentToken;
+            advance();
+            return token;
+        }
+        
+        String found = currentToken != null ? "'" + currentToken.getValue() + "'" : "end of input";
+        int line = currentToken != null ? currentToken.getLine() : tokens.get(tokens.size() - 1).getLine();
+        int column = currentToken != null ? currentToken.getColumn() : tokens.get(tokens.size() - 1).getColumn();
+        
+        ParseException error = new ParseException(
+            "Expected '" + value + "', found " + found,
+            line, column, "'" + value + "'", found, true,
+            "Skip to next keyword or statement"
+        );
+        
+        errors.add(error);
+        
+        if (!panicMode) {
+            throw error;
+        }
+        
+        return null;
+    }
+    
+    // Error recovery method - skip tokens until a synchronization point
+    private void synchronize(String... syncPoints) {
+        Set<String> syncSet = new HashSet<>(Arrays.asList(syncPoints));
+        
+        while (currentToken != null) {
+            // Found a synchronization point
+            if (syncSet.contains(currentToken.getValue().toUpperCase())) {
+                return;
+            }
+            
+            // End of statement is also a good sync point
+            if (currentToken.getValue().equals(";")) {
+                advance(); // consume the semicolon
+                return;
+            }
+            
+            advance();
+        }
+    }
+    
+    // Parse a complete SQL script with multiple statements
+    public Node parseScript() {
+        Node scriptNode = new Node("SQLScript", null, 0, 0);
+        
+        while (currentToken != null) {
+            try {
+                panicMode = false;
+                Node statement = parseStatement();
+                scriptNode.addChild(statement);
+                
+                // Optional semicolon at the end of statement
+                if (currentToken != null && currentToken.getValue().equals(";")) {
+                    advance();
+                }
+            } catch (ParseException e) {
+                // Enter panic mode and try to recover
+                panicMode = true;
+                System.err.println(e);
+                
+                // Synchronize to next statement
+                synchronize("SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP", "WITH");
+            }
+        }
+        
+        return scriptNode;
+    }
+    
+    private Node parseStatement() throws ParseException {
+        if (currentToken == null) {
+            throw new ParseException("Unexpected end of input", 
+                tokens.get(tokens.size() - 1).getLine(),
+                tokens.get(tokens.size() - 1).getColumn(),
+                "SQL statement", "end of input");
+        }
+        
+        String tokenValue = currentToken.getValue().toUpperCase();
+        
+        switch (tokenValue) {
+            case "SELECT": return parseSelectStatement();
+            case "INSERT": return parseInsertStatement();
+            case "UPDATE": return parseUpdateStatement();
+            case "DELETE": return parseDeleteStatement();
+            case "CREATE": return parseCreateStatement();
+            case "ALTER": return parseAlterStatement();
+            case "DROP": return parseDropStatement();
+            case "WITH": return parseWithStatement();
+            default:
+                throw new ParseException("Expected SQL statement keyword, got '" + tokenValue + "'",
+                    currentToken.getLine(), currentToken.getColumn(),
+                    "SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, or WITH",
+                    "'" + tokenValue + "'");
+        }
+    }
+    
+    private Node parseSelectStatement() throws ParseException {
+        Token selectToken = consumeValue("SELECT");
+        Node selectNode = new Node("SelectStatement", null, 
+                                   selectToken.getLine(), selectToken.getColumn());
+        
+        // Parse SELECT options (DISTINCT, ALL)
+        if (matchValue("DISTINCT") || matchValue("ALL")) {
+            String option = currentToken.getValue().toUpperCase();
+            Token optionToken = consumeValue(option);
+            Node optionNode = new Node("SelectOption", option, 
+                                       optionToken.getLine(), optionToken.getColumn());
+            selectNode.addChild(optionNode);
+        }
+        
+        // Parse SELECT list
+        Node selectListNode = new Node("SelectList", null, 
+                                      currentToken.getLine(), currentToken.getColumn());
+        selectNode.addChild(selectListNode);
+        
+        do {
+            if (matchValue("*")) {
+                Token starToken = consumeValue("*");
+                selectListNode.addChild(new Node("AllColumns", "*", 
+                                                starToken.getLine(), starToken.getColumn()));
+            } else {
+                // Parse potential aggregate functions
+                Node expressionNode;
+                if (match("Identifier") && validAggregates.contains(currentToken.getValue().toUpperCase())) {
+                    expressionNode = parseAggregateFunction();
+                } else {
+                    expressionNode = parseExpression();
+                }
+                
+                // Check for column alias
+                if (matchValue("AS")) {
+                    Token asToken = consumeValue("AS");
+                    if (!match("Identifier")) {
+                        throw new ParseException("Expected identifier after AS",
+                            currentToken.getLine(), currentToken.getColumn(),
+                            "Identifier", currentToken != null ? currentToken.getValue() : "end of input");
+                    }
+                    Token aliasToken = consume("Identifier");
+                    Node aliasNode = new Node("Alias", aliasToken.getValue(), 
+                                             aliasToken.getLine(), aliasToken.getColumn());
+                    Node columnWithAliasNode = new Node("ColumnWithAlias", null, 
+                                                      expressionNode.getLine(), expressionNode.getColumn());
+                    columnWithAliasNode.addChild(expressionNode);
+                    columnWithAliasNode.addChild(aliasNode);
+                    selectListNode.addChild(columnWithAliasNode);
+                } else if (match("Identifier") && !currentToken.getValue().equalsIgnoreCase("FROM") && 
+                          !currentToken.getValue().equals(",")) {
+                    // Implicit alias (no AS keyword)
+                    Token aliasToken = consume("Identifier");
+                    Node aliasNode = new Node("Alias", aliasToken.getValue(), 
+                                             aliasToken.getLine(), aliasToken.getColumn());
+                    Node columnWithAliasNode = new Node("ColumnWithAlias", null, 
+                                                      expressionNode.getLine(), expressionNode.getColumn());
+                    columnWithAliasNode.addChild(expressionNode);
+                    columnWithAliasNode.addChild(aliasNode);
+                    selectListNode.addChild(columnWithAliasNode);
+                } else {
+                    selectListNode.addChild(expressionNode);
+                }
+            }
+            
+            if (currentToken != null && currentToken.getValue().equals(",")) {
+                advance(); // consume comma
+            } else {
+                break;
+            }
+        } while (true);
+        
+        // Parse FROM clause (optional in some DBMSs)
+        if (matchValue("FROM")) {
+            Token fromToken = consumeValue("FROM");
+            Node fromNode = new Node("FromClause", null, 
+                                    fromToken.getLine(), fromToken.getColumn());
+            selectNode.addChild(fromNode);
+            
+            do {
+                if (!match("Identifier")) {
+                    throw new ParseException("Expected table name after FROM",
+                        currentToken.getLine(), currentToken.getColumn(),
+                        "Identifier", currentToken != null ? currentToken.getValue() : "end of input");
+                }
+                
+                Token tableToken = consume("Identifier");
+                Node tableNode = new Node("Table", tableToken.getValue(), 
+                                         tableToken.getLine(), tableToken.getColumn());
+                
+                // Check for table alias
+                if (matchValue("AS") || match("Identifier")) {
+                    if (matchValue("AS")) advance(); // optional AS keyword
+                    
+                    if (!match("Identifier")) {
+                        throw new ParseException("Expected alias name",
+                            currentToken.getLine(), currentToken.getColumn(),
+                            "Identifier", currentToken != null ? currentToken.getValue() : "end of input");
+                    }
+                    
+                    Token aliasToken = consume("Identifier");
+                    Node aliasNode = new Node("Alias", aliasToken.getValue(), 
+                                             aliasToken.getLine(), aliasToken.getColumn());
+                    Node tableWithAliasNode = new Node("TableWithAlias", null, 
+                                                     tableNode.getLine(), tableNode.getColumn());
+                    tableWithAliasNode.addChild(tableNode);
+                    tableWithAliasNode.addChild(aliasNode);
+                    fromNode.addChild(tableWithAliasNode);
+                } else {
+                    fromNode.addChild(tableNode);
+                }
+                
+                // Parse joins
+                while (matchValue("JOIN") || matchValue("INNER") || 
+                       matchValue("LEFT") || matchValue("RIGHT") || 
+                       matchValue("FULL") || matchValue("CROSS")) {
+                    
+                    String joinType = currentToken.getValue().toUpperCase();
+                    Token joinToken = currentToken;
+                    advance();
+                    
+                    // Handle JOIN type modifiers
+                    if (joinType.equals("INNER") || joinType.equals("LEFT") || 
+                        joinType.equals("RIGHT") || joinType.equals("FULL")) {
+                        
+                        if (matchValue("OUTER")) {
+                            joinType += " " + currentToken.getValue().toUpperCase();
+                            advance();
+                        }
+                        
+                        if (!matchValue("JOIN")) {
+                            throw new ParseException("Expected JOIN keyword",
+                                currentToken.getLine(), currentToken.getColumn(),
+                                "JOIN", currentToken != null ? currentToken.getValue() : "end of input");
+                        }
+                        
+                        advance(); // consume JOIN
+                    }
+                    
+                    Node joinNode = new Node("Join", joinType, 
+                                           joinToken.getLine(), joinToken.getColumn());
+                    fromNode.addChild(joinNode);
+                    
+                    if (!match("Identifier")) {
+                        throw new ParseException("Expected table name after JOIN",
+                            currentToken.getLine(), currentToken.getColumn(),
+                            "Identifier", currentToken != null ? currentToken.getValue() : "end of input");
+                    }
+                    
+                    Token joinedTableToken = consume("Identifier");
+                    Node joinedTableNode = new Node("Table", joinedTableToken.getValue(), 
+                                                  joinedTableToken.getLine(), joinedTableToken.getColumn());
+                    joinNode.addChild(joinedTableNode);
+                    
+                    // Check for table alias
+                    if (matchValue("AS") || match("Identifier")) {
+                        if (matchValue("AS")) advance(); // optional AS keyword
+                        
+                        if (!match("Identifier")) {
+                            throw new ParseException("Expected alias name",
+                                currentToken.getLine(), currentToken.getColumn(),
+                                "Identifier", currentToken != null ? currentToken.getValue() : "end of input");
+                        }
+                        
+                        Token aliasToken = consume("Identifier");
+                        Node aliasNode = new Node("Alias", aliasToken.getValue(), 
+                                                 aliasToken.getLine(), aliasToken.getColumn());
+                        Node joinedTableWithAliasNode = new Node("TableWithAlias", null, 
+                                                               joinedTableNode.getLine(), joinedTableNode.getColumn());
+                        joinedTableWithAliasNode.addChild(joinedTableNode);
+                        joinedTableWithAliasNode.addChild(aliasNode);
+                        joinNode.getChildren().set(0, joinedTableWithAliasNode);
+                    }
+                    
+                    // Check for ON clause (required for most join types except CROSS)
+                    if (!joinType.equals("CROSS") && matchValue("ON")) {
+                        Token onToken = consumeValue("ON");
+                        Node onClauseNode = new Node("OnClause", null, 
+                                                   onToken.getLine(), onToken.getColumn());
+                        joinNode.addChild(onClauseNode);
+                        onClauseNode.addChild(parseExpression());
+                    } 
+                    // USING clause as alternative to ON
+                    else if (matchValue("USING")) {
+                        Token usingToken = consumeValue("USING");
+                        consume("Symbol"); // consume opening parenthesis
+                        
+                        Node usingClauseNode = new Node("UsingClause", null, 
+                                                      usingToken.getLine(), usingToken.getColumn());
+                        joinNode.addChild(usingClauseNode);
+                        
+                        do {
+                            if (!match("Identifier")) {
+                                throw new ParseException("Expected column name in USING clause",
+                                    currentToken.getLine(), currentToken.getColumn(),
+                                    "Identifier", currentToken != null ? currentToken.getValue() : "end of input");
+                            }
+                            
+                            Token columnToken = consume("Identifier");
+                            usingClauseNode.addChild(new Node("Column", columnToken.getValue(), 
+                                                           columnToken.getLine(), columnToken.getColumn()));
+                            
+                            if (currentToken != null && currentToken.getValue().equals(",")) {
+                                advance(); // consume comma
+                            } else {
+                                break;
+                            }
+                        } while (true);
+                        
+                        consume("Symbol"); // consume closing parenthesis
+                    } 
+                    // If neither ON nor USING, but not CROSS JOIN, that's an error
+                    else if (!joinType.equals("CROSS")) {
+                        throw new ParseException("Expected ON or USING clause after JOIN",
+                            currentToken.getLine(), currentToken.getColumn(),
+                            "ON or USING", currentToken != null ? currentToken.getValue() : "end of input");
+                    }
+                }
+                
+                // Multiple tables with comma-separated syntax
+                if (currentToken != null && currentToken.getValue().equals(",")) {
+                    advance(); // consume comma
+                } else {
+                    break;
+                }
+            } while (true);
+        } else {
+            // Some databases allow SELECT without FROM
+            // We'll still consider it valid but note it as unusual
+            System.out.println("Notice: SELECT statement without FROM clause at line " + 
+                              selectNode.getLine() + ", column " + selectNode.getColumn());
+        }
+        
+        // Parse WHERE clause
+        if (matchValue("WHERE")) {
+            Token whereToken = consumeValue("WHERE");
+            Node whereNode = new Node("WhereClause", null, 
+                                     whereToken.getLine(), whereToken.getColumn());
+            selectNode.addChild(whereNode);
+            
+            if (currentToken == null || 
+                currentToken.getValue().equalsIgnoreCase("GROUP") ||
+                currentToken.getValue().equalsIgnoreCase("ORDER") ||
+                currentToken.getValue().equalsIgnoreCase("LIMIT") ||
+                currentToken.getValue().equals(";")) {
+                
+                throw new ParseException("Expected expression after WHERE",
+                    whereToken.getLine(), whereToken.getColumn() + 5,
+                    "expression", currentToken != null ? currentToken.getValue() : "end of input");
+            }
+            
+            whereNode.addChild(parseExpression());
+        }
+        
+        // Parse GROUP BY clause
+        if (matchValue("GROUP")) {
+            Token groupToken = consumeValue("GROUP");
+            consumeValue("BY");
+            
+            Node groupByNode = new Node("GroupByClause", null, 
+                                       groupToken.getLine(), groupToken.getColumn());
+            selectNode.addChild(groupByNode);
+            
+            if (currentToken == null || 
+                currentToken.getValue().equalsIgnoreCase("HAVING") ||
+                currentToken.getValue().equalsIgnoreCase("ORDER") ||
+                currentToken.getValue().equalsIgnoreCase("LIMIT") ||
+                currentToken.getValue().equals(";")) {
+                
+                throw new ParseException("Expected expression after GROUP BY",
+                    groupToken.getLine(), groupToken.getColumn() + 8,
+                    "expression", currentToken != null ? currentToken.getValue() : "end of input");
+            }
+            
+            do {
+                groupByNode.addChild(parseExpression());
+                
+                if (currentToken != null && currentToken.getValue().equals(",")) {
+                    advance(); // consume comma
+                } else {
+                    break;
+                }
+            } while (true);
+            
+            // Parse HAVING clause
+            if (matchValue("HAVING")) {
+                Token havingToken = consumeValue("HAVING");
+                Node havingNode = new Node("HavingClause", null, 
+                                         havingToken.getLine(), havingToken.getColumn());
+                selectNode.addChild(havingNode);
+                
+                if (currentToken == null || 
+                    currentToken.getValue().equalsIgnoreCase("ORDER") ||
+                    currentToken.getValue().equalsIgnoreCase("LIMIT") ||
+                    currentToken.getValue().equals(";")) {
+                    
+                    throw new ParseException("Expected expression after HAVING",
+                        havingToken.getLine(), havingToken.getColumn() + 6,
+                        "expression", currentToken != null ? currentToken.getValue() : "end of input");
+                }
+                
+                havingNode.addChild(parseExpression());
+            }
+        }
+        
+        // Parse ORDER BY clause
+        if (matchValue("ORDER")) {
+            Token orderToken = consumeValue("ORDER");
+            consumeValue("BY");
+            
+            Node orderByNode = new Node("OrderByClause", null, 
+                                       orderToken.getLine(), orderToken.getColumn());
+            selectNode.addChild(orderByNode);
+            
+            if (currentToken == null || 
+                currentToken.getValue().equalsIgnoreCase("LIMIT") ||
+                currentToken.getValue().equals(";")) {
+                
+                throw new ParseException("Expected expression after ORDER BY",
+                    orderToken.getLine(), orderToken.getColumn() + 8,
+                    "expression", currentToken != null ? currentToken.getValue() : "end of input");
+            }

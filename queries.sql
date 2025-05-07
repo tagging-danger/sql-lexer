@@ -1,0 +1,1 @@
+INSERT INTO students (id, name, age) VALUES (1, 'Harsh Kacha', 20);
